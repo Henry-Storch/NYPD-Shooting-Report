@@ -1,0 +1,157 @@
+---
+title: "NYPD Shooting Incident"
+author: "H. Storch"
+date: "2025-12-09"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# First We Need to Load The Data and Packages:    
+Our data is from data.gov and is about the NYPD Shooting Incident Data from 2006 to 2024.
+```{r}
+library(tidyverse) 
+library(dplyr)
+library(ggplot2)
+library(lubridate)
+library(broom)
+
+
+url <- "https://data.cityofnewyork.us/api/views/833y-fsy8/rows.csv?accessType=DOWNLOAD"
+
+shootings_raw <- read_csv(url)
+```  
+
+
+# Lets now Tidy the data:
+```{r}
+shootings_tidy <- shootings_raw %>%
+  select(
+    OCCUR_DATE,
+    BORO,
+    PERP_SEX,
+    PERP_RACE,
+    VIC_SEX,
+    VIC_RACE
+  ) %>%
+  mutate(across(everything(), ~na_if(.x, "(null)"))) %>%
+
+  mutate(OCCUR_DATE = as.Date(OCCUR_DATE, format = "%m/%d/%Y"))
+
+shootings_tidy
+```
+
+# Now lets prepare and visualize shootings per borough over time:
+```{r}
+shootings_by_boro <- shootings_tidy %>%
+    mutate(year = lubridate::year(OCCUR_DATE)) %>%
+    group_by(BORO, year) %>%
+    summarize(total_incidents = n()) %>%
+    select(BORO, year, total_incidents) %>%
+    ungroup()
+```
+
+```{r}
+shootings_by_boro %>%
+    ggplot(aes(x = year, y = total_incidents, color = BORO)) +
+    geom_line(size = 1) +
+    labs(
+        title = "NYPD Shooting Incidents by Borough Over Time",
+        x = "Year",
+        y = "Number of Shooting Incidents",
+        color = "Borough"
+    ) 
+```
+
+# Lets look at the Perpertrator's Sex Distribution:  
+
+```{r}
+perp_sex_dist <- shootings_tidy %>%
+    group_by(PERP_SEX) %>%
+    summarize(n = n()) %>%
+    mutate(
+        pct = n / sum(n) * 100
+    ) %>%
+    select(PERP_SEX, n, pct) %>%
+    ungroup()
+```
+
+```{r}
+perp_sex_dist %>%
+    ggplot(aes(x = PERP_SEX, y = n, fill = PERP_SEX)) +
+    geom_col() +
+    labs(
+        title = "Distribution of Perpetrator Sex in NYPD Shooting Incidents",
+        x = "Perpetrator Sex",
+        y = "Number of Incidents",
+        fill = "Perpetrator Sex"
+    ) 
+```
+
+# Now we will move on to creating a model:  
+```{r}
+shootings_by_boro <- shootings_tidy %>%
+  mutate(year = year(OCCUR_DATE)) %>%
+  group_by(BORO, year) %>%
+  summarize(total_incidents = n(), .groups = "drop") %>%
+  ungroup()
+```
+
+```{r}
+shootings_with_pred <- shootings_by_boro %>%
+  group_by(BORO) %>%
+  do({
+    mod <- lm(total_incidents ~ year, data = .)
+    mutate(., pred = predict(mod))
+  }) %>%
+  ungroup()
+```
+
+
+```{r}
+shootings_with_pred %>%
+  ggplot() +
+  geom_point(aes(x = year, y = total_incidents), color = "blue") +
+  geom_line(aes(x = year, y = pred), color = "red", size = 1) +
+  facet_wrap(~BORO) +
+  labs(
+    title = "Predicted vs Actual Number of Shootings by Borough Over Time",
+    x = "Year",
+    y = "Number of Shootings"
+  ) 
+```
+
+#### We can see an analysis of the model with:
+
+```{r}
+slopes_by_boro <- shootings_by_boro %>%
+  group_by(BORO) %>%
+  do({
+    mod <- lm(total_incidents ~ year, data = .)
+    tidy(mod)  
+  }) %>%
+  ungroup() %>%
+  filter(term == "year") %>%
+  select(BORO, slope = estimate, std_error = std.error, p_value = p.value)
+
+slopes_by_boro
+```
+
+# Analysis:  
+I analyzed the NYPD shooting dataset by borough, year, and gender. I created two visualizations, one was on NYPD shooting incidents by borough over time and the other visualized the distribution of sex amungst the perpertrators. I then later applied linear models to the NYPD shooting incidents by borough to see the overal trend.  
+  
+The visualization of gender revealed what I am sure we all expected: most of the perpertrators were male, and a large number of perpertrators sex was unknown.  
+
+The visualization and model of NYPD shooting incidents by borough overtime revealed a lot more interesting info. Our visualization shows that in every borough there is a large spike in shootings right around 2020. The model revealed that from 2006 to 2024 the number of shootings per year has been decreasing for every borough, but not at the same rate. The borough with the largest decline in shootings per year is Brooklyn with a decrease of 23.8 shootings per year, and the borough with the smallest decrease in shootings per year is Manhattan with a decrease of 0.509 shootings per year.  
+
+
+While we tried to avoid bias, there is still some that is worth noting. First, not all shootings may have been reported or recorded, so the dataset likely underestimates the total number of incidents. Additionally, a large portion of the perpetrator's sex is unknown, which limits how accurate our analysis can be. Another possible source of bias is changes in police reporting practices over time.  
+
+A further analysis could look at other things such as the victim's sex and why there was such a large spike around 2020.
+
+
+
